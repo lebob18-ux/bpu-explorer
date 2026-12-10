@@ -55,7 +55,7 @@ button{font:inherit;cursor:pointer;border:0;border-radius:10px;padding:11px 15px
 .price-empty{color:var(--muted);font-weight:500}
 .prices-note{font-size:12px;color:var(--muted);margin:6px 0 0}
 @media(max-width:560px){.prices-head,.prices-table{grid-template-columns:1fr}.prices-block + .prices-block{border-left:0;border-top:1px solid var(--line)}}
-
+mark{background:#ffe066;color:inherit;border-radius:3px;padding:0 2px}
 </style>
 
 <link rel="manifest" href="./manifest.webmanifest">
@@ -457,6 +457,31 @@ function score(rec,q,mode){
  if(!allHit && !codeCompactHit && !hay.includes(n)) return 0;
  return sc;
 }
+function hl(text,q,on,snip){
+ text=String(text??"");
+ if(!on||!q||!q.trim())return esc(text);
+ let flat="",map=[];
+ for(let i=0;i<text.length;i++){
+  const c=text[i].toLocaleLowerCase("fr").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/’/g,"'");
+  for(const ch of c){flat+=ch;map.push(i);}
+ }
+ const terms=[...new Set([norm(q),...tokens(q)])].filter(t=>t.length>1);
+ const rg=[];
+ for(const t of terms){let p=flat.indexOf(t);while(p!==-1){rg.push([map[p],map[p+t.length-1]+1]);p=flat.indexOf(t,p+t.length);}}
+ if(!rg.length)return esc(text);
+ rg.sort((a,b)=>a[0]-b[0]);
+ const m=[rg[0].slice()];
+ for(const r of rg.slice(1)){const l=m[m.length-1];if(r[0]<=l[1])l[1]=Math.max(l[1],r[1]);else m.push(r.slice());}
+ let start=0,out="";
+ if(snip&&m[0][0]>140){start=m[0][0]-60;out="…";}
+ let pos=start;
+ for(const [a,b] of m){if(b<=start)continue;const s=Math.max(a,start);out+=esc(text.slice(pos,s))+"<mark>"+esc(text.slice(s,b))+"</mark>";pos=b;}
+ return out+esc(text.slice(pos));
+}
+function HL(field,text,snip){
+ const q=$("q").value.trim(),m=$("mode").value;
+ return hl(text,q,m==="all"||m===field,snip);
+}
 function populateUnits(){
  const sel=$("unit"), keep=sel.value, map=new Map();
  for(const r of DATA){const u=(r.unite||"").trim(); if(u&&!map.has(ukey(u)))map.set(ukey(u),u);}
@@ -474,7 +499,7 @@ function render(){
  $("subcount").textContent="sur "+DATA.length+" références dans la sélection";
  const root=$("results");
  if(!rows.length){root.innerHTML='<div class="empty"><strong>Aucun résultat</strong>Essaie un autre mot, une partie du code ou retire un filtre.</div>';return}
- root.innerHTML=rows.slice(0,150).map(r=>`<article class="card"><div class="cardtop"><span class="ids"><span class="code">${esc(r.code||"Code non renseigné")}</span>${srcBadge(r)}</span><span class="unit">${esc(r.unite||"Unité non renseignée")}</span></div><h3>${esc(r.designation||"Sans désignation")}</h3><div class="excerpt">${esc(r.sous||"Aucun descriptif renseigné.")}</div><div class="cardactions"><button class="secondary" data-detail="${r._i}">Voir la fiche complète</button><button class="plain" data-compare="${r._i}">Trouver des prestations proches</button></div></article>`).join("");
+ root.innerHTML=rows.slice(0,150).map(r=>`<article class="card"><div class="cardtop"><span class="ids"><span class="code">${HL("code",r.code||"Code non renseigné")}</span>${srcBadge(r)}</span><span class="unit">${esc(r.unite||"Unité non renseignée")}</span></div><h3>${HL("title",r.designation||"Sans désignation")}</h3><div class="excerpt">${HL("detail",r.sous||"Aucun descriptif renseigné.",true)}</div><div class="cardactions"><button class="secondary" data-detail="${r._i}">Voir la fiche complète</button><button class="plain" data-compare="${r._i}">Trouver des prestations proches</button></div></article>`).join("");
  if(rows.length>150)root.insertAdjacentHTML("beforeend",'<div class="empty">Les 150 premiers résultats sont affichés. Affine la recherche pour réduire la liste.</div>');
  root.querySelectorAll("[data-detail]").forEach(b=>b.addEventListener("click",()=>showDetail(Number(b.dataset.detail))));
  root.querySelectorAll("[data-compare]").forEach(b=>b.addEventListener("click",()=>showSimilar(Number(b.dataset.compare))));
@@ -508,11 +533,32 @@ function pricesBlock(r){
   </div>
   <div class="prices-note">Prix unitaires BPU 1500 V · EE1 (gauche) · EE2 (droite)</div>`;
 }
+function fullText(r){
+ return [
+  r.code+" — "+(r.designation||""),
+  "Unité : "+(r.unite||"non renseignée"),
+  "Référentiel : "+(r.src==='new'?'IG07638':'BPU 1500 V'),
+  "",
+  (r.sous||"").trim()
+ ].join("\n");
+}
+async function copyText(t){
+ try{await navigator.clipboard.writeText(t);return true}catch(_){
+  const a=document.createElement("textarea");a.value=t;a.style.cssText="position:fixed;opacity:0";
+  document.body.appendChild(a);a.select();let ok=false;
+  try{ok=document.execCommand("copy")}catch(_){}
+  a.remove();return ok;
+ }
+}
 function showDetail(i){
- const r=DATA[i]; const head=`<span class="ids"><span class="code">${esc(r.code)}</span>${srcBadge(r)}</span><h2 id="modaltitle">${esc(r.designation)}</h2><span class="unit">Unité : ${esc(r.unite||"non renseignée")}</span>${r.fam?`<div class="subcount" style="margin-top:8px">${esc(r.fam)}</div>`:""}`;
- const body=`${pricesBlock(r)}<h3>Descriptif complet</h3><div class="desc">${esc(r.sous||"Aucun descriptif renseigné.")}</div><div class="cardactions"><button class="primary" id="copycode">Copier le code BPU</button><button class="secondary" id="comparefromdetail">Trouver des prestations proches</button></div>`;
+ const r=DATA[i];
+ const head=`<span class="ids"><span class="code">${esc(r.code)}</span>${srcBadge(r)}</span><h2 id="modaltitle">${HL("title",r.designation)}</h2><span class="unit">Unité : ${esc(r.unite||"non renseignée")}</span>${r.fam?`<div class="subcount" style="margin-top:8px">${esc(r.fam)}</div>`:""}`;
+ const body=`${pricesBlock(r)}<h3>Descriptif complet</h3><div class="desc">${HL("detail",r.sous||"Aucun descriptif renseigné.")}</div><div class="cardactions"><button class="primary" id="copycode">Copier la fiche BPU</button><button class="secondary" id="comparefromdetail">Trouver des prestations proches</button></div>`;
  openModal(head,body);
- $("copycode").onclick=()=>navigator.clipboard?.writeText(r.code).then(()=>{$("copycode").textContent="Code copié ✓"}).catch(()=>alert("Code BPU : "+r.code));
+ $("copycode").onclick=async()=>{
+  const ok=await copyText(fullText(r));
+  $("copycode").textContent=ok?"Fiche copiée ✓":"Copie impossible";
+ };
  $("comparefromdetail").onclick=()=>showSimilar(i);
 }
 function showSimilar(i){
