@@ -5,7 +5,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#7C2270">
-<title>BPU AINM V2</title>
+<title>BPU AINM V5</title>
 <style>
 :root{--violet:#7c2270;--violet2:#f4eaf3;--ink:#20202a;--muted:#686875;--line:#e6e3e8;--bg:#f7f6f8;--green:#087f5b;--amber:#9a6700}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif}
@@ -84,20 +84,43 @@ mark{background:#fde68a;color:inherit;padding:0 2px;border-radius:3px}
     </div>
 
     <!-- Formulaire d'inscription -->
-    <div id="form-signup" style="display:none;">
-      <div style="margin-bottom:14px;">
-        <label style="display:block; font-size:12px; font-weight:700; color:#686875; margin-bottom:6px;">EMAIL</label>
-        <input id="signup-email" type="email" placeholder="ton@email.com" autocomplete="email">
-      </div>
-      <div style="margin-bottom:14px;">
-        <label style="display:block; font-size:12px; font-weight:700; color:#686875; margin-bottom:6px;">MOT DE PASSE</label>
-        <input id="signup-password" type="password" placeholder="Minimum 6 caractères" autocomplete="new-password">
-      </div>
-      <button id="btn-signup" class="primary" style="width:100%; margin-bottom:12px;">Créer mon compte</button>
-      <p style="text-align:center; font-size:13px; color:#686875; margin:0;">
-        Déjà un compte ? <a href="#" id="go-login" style="color:#7c2270; font-weight:650;">Se connecter</a>
-      </p>
-    </div>
+
+<div id="form-signup" style="display:none;">
+
+  <div style="margin-bottom:14px;">
+    <label>NOM</label>
+    <input id="signup-nom" type="text" placeholder="Ton nom" autocomplete="family-name">
+  </div>
+
+  <div style="margin-bottom:14px;">
+    <label>PRÉNOM</label>
+    <input id="signup-prenom" type="text" placeholder="Ton prénom" autocomplete="given-name">
+  </div>
+
+  <div style="margin-bottom:14px;">
+    <label>EMAIL</label>
+    <input id="signup-email" type="email" placeholder="ton@email.com" autocomplete="email">
+  </div>
+
+  <div style="margin-bottom:14px;">
+    <label>MOT DE PASSE</label>
+    <input id="signup-password" type="password"
+      placeholder="Minimum 6 caractères" autocomplete="new-password">
+  </div>
+
+  <button id="btn-signup" class="primary"
+    style="width:100%;margin-bottom:12px;">
+    Créer mon compte
+  </button>
+
+  <p style="text-align:center;font-size:13px;color:#686875;margin:0;">
+    Déjà un compte ?
+    <a href="#" id="go-login" style="color:#7c2270;font-weight:650;">
+      Se connecter
+    </a>
+  </p>
+</div>
+
 
     <!-- Écran d'attente de validation -->
     <div id="attente-validation" style="display:none; text-align:center;">
@@ -184,7 +207,7 @@ const SRC_NEW = (typeof DATA_NEW !== 'undefined') ? DATA_NEW : [];
 SRC_NEW.forEach(r => { r.src = 'new'; });
 let DATA = [];
 let bpuCharge = false;
-
+let ACCES_PRIX = false;
 const $ = id => document.getElementById(id);
 const norm = s => (s||"").toLocaleLowerCase("fr").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[’']/g," ").replace(/[^a-z0-9]+/g," ").trim();
 const STOP = new Set(("de du des la le les un une et ou en au aux a d l pour par sur avec sans dans ce cette ces qui quel quelle est sont être prix rémunère suivant selon ainsi que si ne pas plus moins tout toute quels quelles leur leurs").split(" "));
@@ -338,6 +361,7 @@ function fmtPrice(v){
  return n.toLocaleString("fr-FR",{minimumFractionDigits:2,maximumFractionDigits:2});
 }
 function pricesBlock(r){
+ if(!ACCES_PRIX) return "";
  if(r.src!=="old") return "";
  const p = PRICES[r.code] || null;
  if(!p) return '<div class="prices-note">Prix non disponibles pour cette référence (BPU 1500 V).</div>';
@@ -410,23 +434,37 @@ function exportCSV(){
 }
 
 /* ================= CHARGEMENT TABLE BPU DEPUIS SUPABASE ================= */
+
 async function chargerBPUSupabase(){
  $("count").textContent = "Chargement du BPU depuis Supabase…";
  $("subcount").textContent = "";
+
  const tous = [];
  const pageSize = 1000;
  let from = 0;
 
- while(true){
-  const { data, error } = await sbBPU
-   .from(TABLE_BPU)
-   .select("*")
+ while (true) {
+  let requete;
+
+  if (ACCES_PRIX) {
+   requete = sbBPU
+    .rpc("lire_bpu_avec_prix");
+  } else {
+   requete = sbBPU
+    .from(TABLE_BPU)
+    .select("code, designation, unite, descriptif");
+  }
+
+  const { data, error } = await requete
    .range(from, from + pageSize - 1);
 
   if(error) throw error;
   if(!data || !data.length) break;
+
   tous.push(...data);
+
   if(data.length < pageSize) break;
+
   from += pageSize;
  }
 
@@ -477,28 +515,44 @@ function afficherVueAuth(vue, subtitle = ""){
  afficherErreurAuth("");
 }
 
-async function verifierDroitBPU(email){
- const mail = (email || "").trim().toLowerCase();
- const { data, error } = await sbBPU
-  .from(TABLE_ACCES)
-  .select("bpu")
-  .eq("email", mail)
-  .maybeSingle();
 
- if(error) throw error;
+async function verifierDroitBPU(email) {
+    const mail = (email || "").trim().toLowerCase();
 
- if(!data){
-  const { error: insErr } = await sbBPU
-   .from(TABLE_ACCES)
-   .insert([{ email: mail, prenom: "", nom: "", fbm: false, admin: false, bpu: false }]);
-  if(insErr) console.warn("Insertion app_bob ignorée :", insErr.message);
-  return false;
- }
- return data.bpu === true;
+    // 1. Vérification du droit d'accès central
+    const { data: autorise, error: accesError } = await sbBPU
+        .rpc("verifier_acces_app", {
+            p_application: "BPU_EXPLORER"
+        });
+
+    if (accesError) throw accesError;
+
+    // Aucun accès à l'application
+    if (autorise !== true) {
+        return {
+            bpu: false,
+            prix: false
+        };
+    }
+
+    // 2. Lecture de l'ancien droit des prix uniquement
+    const { data, error } = await sbBPU
+        .from("app_bob")
+        .select("prix")
+        .eq("email", mail)
+        .maybeSingle();
+
+    if (error) throw error;
+
+    return {
+        bpu: true,
+        prix: data?.prix === true
+    };
 }
 
 async function gererSession(session){
  if(!session || !session.user){
+ ACCES_PRIX = false;
   $("user-bar").style.display = "none";
   DATA_OLD = [];
   PRICES = {};
@@ -514,13 +568,15 @@ async function gererSession(session){
  $("user-bar").style.display = "flex";
 
  try{
-  const autorise = await verifierDroitBPU(email);
-  if(!autorise){
+const droits = await verifierDroitBPU(email);
+
+if(!droits.bpu){
+  ACCES_PRIX = false;
    $("auth-message").textContent = `Ton compte (${email}) est bien connecté, mais l’accès BPU doit encore être activé par un administrateur.`;
    afficherVueAuth("attente", "Accès en attente de validation");
    return;
   }
-
+ACCES_PRIX = droits.prix;
   $("auth-overlay").style.display = "none";
   if(!bpuCharge){
    await chargerBPUSupabase();
@@ -551,21 +607,42 @@ $("btn-login").onclick = async () => {
   afficherErreurAuth("❌ " + error.message);
   return;
  }
+ // Créer automatiquement la ligne d'accès dans app_bob
+try {
+  await verifierDroitBPU(email);
+} catch(err) {
+  afficherErreurAuth("❌ Création des droits impossible : " + err.message);
+  return;
+}
  await gererSession(data.session);
 };
 
-// Inscription Email / Mot de passe
+
 $("btn-signup").onclick = async () => {
- const email = $("signup-email").value.trim();
+ const nom = $("signup-nom").value.trim();
+ const prenom = $("signup-prenom").value.trim();
+ const email = $("signup-email").value.trim().toLowerCase();
  const password = $("signup-password").value;
- if(!email || password.length < 6){
-  afficherErreurAuth("⚠️ Renseigne un email valide et un mot de passe (6 caractères min.).");
+
+ if(!nom || !prenom || !email || password.length < 6){
+  afficherErreurAuth("⚠️ Renseigne ton nom, prénom, email et un mot de passe de 6 caractères minimum.");
   return;
  }
 
  $("btn-signup").disabled = true;
  afficherErreurAuth("");
- const { data, error } = await sbBPU.auth.signUp({ email, password });
+
+ const { data, error } = await sbBPU.auth.signUp({
+  email,
+  password,
+  options: {
+   data: {
+    nom: nom,
+    prenom: prenom
+   }
+  }
+ });
+
  $("btn-signup").disabled = false;
 
  if(error){
@@ -573,13 +650,34 @@ $("btn-signup").onclick = async () => {
   return;
  }
 
+ // Création de la ligne dans app_bob
+ try {
+  const { error: insErr } = await sbBPU
+   .from(TABLE_ACCES)
+   .insert([{
+    email: email,
+    nom: nom,
+    prenom: prenom,
+    admin: false,
+    bpu: false,
+    prix: false
+   }]);
+
+  if(insErr && insErr.code !== "23505") throw insErr;
+
+ } catch(err) {
+  afficherErreurAuth("❌ Enregistrement des informations : " + err.message);
+  return;
+ }
+
  if(data.session){
   await gererSession(data.session);
  } else {
   afficherVueAuth("login", "Vérifie ta boîte mail");
-  afficherErreurAuth("✅ Compte créé ! Confirme ton email si demandé puis connecte-toi.", true);
+  afficherErreurAuth("✅ Compte créé ! Confirme ton email puis connecte-toi.", true);
  }
 };
+
 
 // Bouton "Vérifier mon accès" sur l'écran d'attente
 $("btn-recheck").onclick = async () => {
