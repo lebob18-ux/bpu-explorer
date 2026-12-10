@@ -5,7 +5,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#7C2270">
-<title>BPU AINM V5</title>
+<title>BPU AINM V</title>
 <style>
 :root{--violet:#7c2270;--violet2:#f4eaf3;--ink:#20202a;--muted:#686875;--line:#e6e3e8;--bg:#f7f6f8;--green:#087f5b;--amber:#9a6700}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif}
@@ -143,7 +143,7 @@ mark{background:#fde68a;color:inherit;padding:0 2px;border-radius:3px}
     <div class="head-left">
       <div class="logo">⌕</div>
       <div>
-        <h1>BPU Explorer</h1>
+        <h1>BPU ExplorerBOB</h1>
         <p>Retrouver une référence, explorer une prestation, comparer les périmètres</p>
       </div>
     </div>
@@ -190,8 +190,6 @@ mark{background:#fde68a;color:inherit;padding:0 2px;border-radius:3px}
     <div class="modalbody" id="modalbody"></div>
   </div>
 </div>
-
-<script src="./bpu_ig07638.js"></script>
 <script>
 /* ================= CONFIGURATION SUPABASE ================= */
 const SB_URL = "https://owtqtwktvrkblvzzpezz.supabase.co";
@@ -199,6 +197,471 @@ const SB_KEY = "sb_publishable_zxwuWmbs7I7oJTfVnV2v2w_qvAe8bWU";
 const TABLE_BPU = "bpu_1500";
 const TABLE_ACCES = "app_bob";
 const sbBPU = supabase.createClient(SB_URL, SB_KEY);
+
+/* ==========================================
+   GESTION DES REFERENTIELS SUPABASE
+   VERSION DE TEST
+========================================== */
+
+async function chargerReferentielsSupabase(user) {
+
+    if (!user || !user.id) {
+        throw new Error("Utilisateur non connecté.");
+    }
+
+    // 1. Vérification du profil
+    const { data: profil, error: erreurProfil } =
+        await sbBPU
+            .from("app_utilisateurs")
+            .select("email, super_admin")
+            .eq("user_id", user.id)
+            .single();
+
+    if (erreurProfil) throw erreurProfil;
+
+    // 2. Récupération des référentiels visibles
+    // La sécurité est assurée par les politiques RLS.
+    const { data: referentiels, error: erreurRef } =
+        await sbBPU
+            .from("bpu_referentiels")
+            .select("code, nom")
+            .eq("actif", true)
+            .order("nom");
+
+    if (erreurRef) throw erreurRef;
+
+    if (!referentiels || referentiels.length === 0) {
+        throw new Error("Aucun référentiel autorisé.");
+    }
+
+    // 3. Préparation du résultat
+    return {
+        email: profil.email,
+        estAdmin: profil.super_admin === true,
+        referentiels: referentiels
+    };
+}
+
+
+/* ==========================================
+   POPUP TEMPORAIRE DE VERIFICATION
+========================================== */
+
+function popupVerificationSupabase(resultat) {
+
+    const anciens = document.getElementById(
+        "popupVerificationSupabase"
+    );
+
+    if (anciens) anciens.remove();
+
+    const popup = document.createElement("div");
+
+    popup.id = "popupVerificationSupabase";
+
+    popup.style.cssText = `
+        position:fixed;
+        inset:0;
+        z-index:99999;
+        background:rgba(0,0,0,.65);
+        display:flex;
+        align-items:center;
+        justify-content:center;
+        padding:15px;
+    `;
+
+    const liste = resultat.referentiels
+        .map(r => `<li>${r.nom} (${r.code})</li>`)
+        .join("");
+
+    popup.innerHTML = `
+        <div style="
+            background:white;
+            color:#222;
+            padding:22px;
+            border-radius:14px;
+            max-width:420px;
+            width:100%;
+            font-family:Arial,sans-serif;
+            box-shadow:0 10px 40px #0005;
+        ">
+            <h2 style="color:#16834a;margin-top:0">
+                ✓ Connexion Supabase réussie
+            </h2>
+
+            <p><b>Compte :</b> ${resultat.email}</p>
+
+            <p><b>Super administrateur :</b>
+                ${resultat.estAdmin ? "Oui" : "Non"}
+            </p>
+
+            <p><b>Référentiels récupérés depuis Supabase :</b></p>
+
+            <ul>${liste}</ul>
+
+            <p style="font-size:12px;color:#777">
+                Popup temporaire de vérification.
+            </p>
+
+            <button id="fermerPopupSupabase"
+                style="
+                    width:100%;
+                    padding:12px;
+                    border:0;
+                    border-radius:8px;
+                    background:#7c2270;
+                    color:white;
+                    font-weight:bold;
+                    cursor:pointer;
+                ">
+                Continuer
+            </button>
+        </div>
+    `;
+
+    document.body.appendChild(popup);
+
+    document.getElementById(
+        "fermerPopupSupabase"
+    ).onclick = () => popup.remove();
+}
+
+
+/* ==========================================
+   SELECTION DU REFERENTIEL
+========================================== */
+
+function afficherChoixReferentiels(resultat) {
+
+    const refs = resultat.referentiels;
+
+    // Un seul référentiel : ouverture directe
+    if (refs.length === 1) {
+        ouvrirReferentiel(refs[0].code);
+        return;
+    }
+
+    // Plusieurs référentiels : choix utilisateur
+    let zone = document.getElementById(
+        "zoneChoixReferentiels"
+    );
+
+    if (!zone) {
+        zone = document.createElement("div");
+        zone.id = "zoneChoixReferentiels";
+        document.body.appendChild(zone);
+    }
+
+    zone.innerHTML = `
+        <div style="
+            position:fixed;
+            inset:0;
+            z-index:9990;
+            background:#f5f5f5;
+            display:flex;
+            flex-direction:column;
+            align-items:center;
+            justify-content:center;
+            gap:15px;
+            padding:20px;
+        ">
+            <h2>Choisir un référentiel</h2>
+
+            ${refs.map(r => `
+                <button
+                    onclick="ouvrirReferentiel('${r.code}')"
+                    style="
+                        width:100%;
+                        max-width:350px;
+                        padding:18px;
+                        border:0;
+                        border-radius:10px;
+                        background:#7c2270;
+                        color:white;
+                        font-size:16px;
+                        font-weight:bold;
+                        cursor:pointer;
+                    ">
+                    ${r.nom}
+                </button>
+            `).join("")}
+        </div>
+    `;
+}
+
+
+/* ==========================================
+   OUVERTURE DU REFERENTIEL
+========================================== */
+
+
+
+
+async function ouvrirReferentiel(code) {
+
+    document.getElementById("zoneChoixReferentiels")?.remove();
+
+    // Charger le BPU 1500 V
+    if (code === "BPU_1500") {
+
+        if (!bpuCharge) {
+            await chargerBPUSupabase();
+        }
+
+        $("srcOld").checked = true;
+
+        buildData();
+        populateUnits();
+        render();
+
+        return;
+    }
+
+    // Charger IG07638
+    if (code === "IG07638") {
+
+        // S'assurer que le BPU 1500 V est également chargé
+        if (!bpuCharge) {
+            await chargerBPUSupabase();
+        }
+
+        const { data, error } = await sbBPU
+            .from("bpu_articles")
+            .select("id, code, designation, unite, donnees")
+            .eq("referentiel", "IG07638")
+            .order("code");
+
+        if (error) {
+            alert("Erreur chargement IG07638 : " + error.message);
+            return;
+        }
+
+        window.articlesIG07638 = data || [];
+
+        // Convertir les articles Supabase au format du moteur BPU
+        const articles = window.articlesIG07638.map(row => ({
+            code: row.code || "",
+            designation: row.designation || "",
+            unite: row.unite || "",
+            fam: row.donnees?.famille || "",
+            op: row.donnees?.operation || "",
+            alim: row.donnees?.alimentation || "",
+            sous: row.donnees?.description_detaillee || "",
+            src: "new"
+        }));
+
+        // Alimenter la source IG07638 du moteur existant
+        SRC_NEW.splice(0, SRC_NEW.length, ...articles);
+
+        // Activer les deux référentiels
+        $("srcOld").checked = true;
+        $("srcNew").checked = true;
+        $("srcNew").disabled = false;
+
+        $("srcOldLbl").textContent =
+            "BPU 1500 V · " + DATA_OLD.length;
+
+        $("srcNewLbl").textContent =
+            "BPU IG07638 · " + SRC_NEW.length;
+
+        buildData();
+        populateUnits();
+        render();
+
+        console.log(
+            "Référentiels chargés :",
+            DATA_OLD.length,
+            "articles BPU 1500 V et",
+            SRC_NEW.length,
+            "articles IG07638"
+        );
+
+        return;
+    }
+
+    alert("Référentiel inconnu : " + code);
+}
+
+
+function afficherInterfaceIG07638(articles) {
+
+    const main = document.querySelector("main");
+    if (!main) {
+        alert("Zone principale de l'application introuvable.");
+        return;
+    }
+
+    // Masquer temporairement les panneaux du BPU 1500 V
+    main.querySelectorAll(":scope > section.panel, :scope > .footer")
+        .forEach(el => el.style.display = "none");
+
+    // Supprimer l'ancienne interface IG07638
+    document.getElementById("interfaceIG07638")?.remove();
+
+    // Créer l'interface dans MAIN
+    const zone = document.createElement("section");
+    zone.id = "interfaceIG07638";
+    zone.className = "panel";
+    zone.style.cssText = "display:block;padding:15px;";
+
+    zone.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+            <h2>BPU IG07638</h2>
+            <button id="retourIG07638" type="button">Retour</button>
+        </div>
+
+        <input id="rechercheIG07638"
+            type="search"
+            placeholder="Rechercher un code ou une désignation..."
+            style="width:100%;padding:12px;margin:12px 0;">
+
+        <div id="compteurIG07638"></div>
+
+        <div id="listeIG07638"
+            style="max-height:55vh;overflow-y:auto;"></div>
+
+        <div id="detailIG07638"></div>
+    `;
+
+    main.appendChild(zone);
+
+    // Retour au BPU 1500 V
+    document.getElementById("retourIG07638").onclick = () => {
+        zone.remove();
+
+        main.querySelectorAll(":scope > section.panel, :scope > .footer")
+            .forEach(el => el.style.display = "");
+    };
+
+    const recherche = document.getElementById("rechercheIG07638");
+    const liste = document.getElementById("listeIG07638");
+    const detail = document.getElementById("detailIG07638");
+    const compteur = document.getElementById("compteurIG07638");
+
+    function afficherListe() {
+
+        const terme = recherche.value.toLowerCase().trim();
+
+        const filtres = articles.filter(a =>
+            (a.code || "").toLowerCase().includes(terme) ||
+            (a.designation || "").toLowerCase().includes(terme)
+        );
+
+        compteur.textContent = filtres.length + " article(s)";
+
+        liste.innerHTML = "";
+
+        filtres.forEach(a => {
+
+            const bouton = document.createElement("button");
+            bouton.type = "button";
+            bouton.style.cssText =
+                "display:block;width:100%;text-align:left;padding:12px;margin:4px 0;border:1px solid #ddd;border-radius:6px;background:white;";
+
+            const code = document.createElement("strong");
+            code.textContent = a.code || "";
+
+            const designation = document.createElement("div");
+            designation.textContent = a.designation || "";
+
+            bouton.append(code, designation);
+
+            bouton.onclick = () => afficherDetail(a);
+
+            liste.appendChild(bouton);
+        });
+    }
+
+    function afficherDetail(a) {
+
+        const d = a.donnees || {};
+
+        detail.innerHTML = "";
+
+        const fiche = document.createElement("div");
+        fiche.style.cssText =
+            "margin-top:15px;padding:15px;border:1px solid #ccc;border-radius:8px;";
+
+        function ajouter(label, valeur) {
+            const p = document.createElement("p");
+            const strong = document.createElement("strong");
+            strong.textContent = label + " : ";
+            p.append(strong, document.createTextNode(valeur || ""));
+            fiche.appendChild(p);
+        }
+
+        const titre = document.createElement("h3");
+        titre.textContent = a.code || "";
+        fiche.appendChild(titre);
+
+        const designation = document.createElement("h4");
+        designation.textContent = a.designation || "";
+        fiche.appendChild(designation);
+
+        ajouter("Unité", a.unite);
+        ajouter("Famille", d.famille);
+        ajouter("Opération", d.operation);
+        ajouter("Alimentation", d.alimentation);
+        ajouter("Description détaillée", d.description_detaillee);
+
+        detail.appendChild(fiche);
+    }
+
+    recherche.addEventListener("input", afficherListe);
+
+    afficherListe();
+}
+
+
+/* ==========================================
+   INITIALISATION APRES CONNEXION
+========================================== */
+
+
+async function initialiserReferentielsSupabase(user) {
+
+    try {
+
+        const resultat =
+            await chargerReferentielsSupabase(user);
+
+        const refs = resultat.referentiels || [];
+
+        const acces1500 = refs.some(
+            r => r.code === "BPU_1500"
+        );
+
+        const accesIG = refs.some(
+            r => r.code === "IG07638"
+        );
+
+        if (!acces1500) {
+            alert("Aucun référentiel BPU autorisé pour ce compte.");
+            return;
+        }
+
+        // Charger automatiquement le BPU 1500 V
+        await ouvrirReferentiel("BPU_1500");
+
+        // Charger IG07638 uniquement si autorisé
+        if (accesIG) {
+            await ouvrirReferentiel("IG07638");
+        }
+
+    } catch (erreur) {
+
+        console.error(
+            "Erreur référentiels Supabase :",
+            erreur
+        );
+
+        alert(
+            "Impossible de charger les référentiels : " +
+            erreur.message
+        );
+    }
+}
+
 
 /* ================= DONNÉES DYNAMIQUES ================= */
 let DATA_OLD = [];
@@ -550,43 +1013,89 @@ async function verifierDroitBPU(email) {
     };
 }
 
-async function gererSession(session){
- if(!session || !session.user){
- ACCES_PRIX = false;
-  $("user-bar").style.display = "none";
-  DATA_OLD = [];
-  PRICES = {};
-  bpuCharge = false;
-  buildData();
-  render();
-  afficherVueAuth("login", "Connecte-toi pour accéder à l'application");
-  return;
- }
 
- const email = session.user.email || "";
- $("user-email-badge").textContent = email;
- $("user-bar").style.display = "flex";
+async function gererSession(session) {
 
- try{
-const droits = await verifierDroitBPU(email);
+    // Déconnexion
+    if (!session || !session.user) {
 
-if(!droits.bpu){
-  ACCES_PRIX = false;
-   $("auth-message").textContent = `Ton compte (${email}) est bien connecté, mais l’accès BPU doit encore être activé par un administrateur.`;
-   afficherVueAuth("attente", "Accès en attente de validation");
-   return;
-  }
-ACCES_PRIX = droits.prix;
-  $("auth-overlay").style.display = "none";
-  if(!bpuCharge){
-   await chargerBPUSupabase();
-  }
- }catch(err){
-  console.error(err);
-  afficherVueAuth("login", "Erreur de vérification des droits");
-  afficherErreurAuth("❌ " + (err.message || "Erreur lors du chargement Supabase."));
- }
+        ACCES_PRIX = false;
+        window.BPU_PRIX_AUTORISE = false;
+
+        $("user-bar").style.display = "none";
+
+        DATA_OLD = [];
+        PRICES = {};
+        bpuCharge = false;
+
+        const zone = document.getElementById("zoneChoixReferentiels");
+        if (zone) zone.remove();
+
+        buildData();
+        render();
+
+        afficherVueAuth(
+            "login",
+            "Connecte-toi pour accéder à l'application"
+        );
+
+        return;
+    }
+
+    const email = session.user.email || "";
+
+    $("user-email-badge").textContent = email;
+    $("user-bar").style.display = "flex";
+
+    try {
+
+        // 1. Vérification de l'accès général à BPU Explorer
+        const droits = await verifierDroitBPU(email);
+
+        if (!droits.bpu) {
+
+            ACCES_PRIX = false;
+            window.BPU_PRIX_AUTORISE = false;
+
+            $("auth-message").textContent =
+                `Ton compte (${email}) est bien connecté, mais l’accès BPU doit encore être activé par un administrateur.`;
+
+            afficherVueAuth(
+                "attente",
+                "Accès en attente de validation"
+            );
+
+            return;
+        }
+
+        // 2. Conservation du droit actuel sur les prix
+        ACCES_PRIX = droits.prix === true;
+        window.BPU_PRIX_AUTORISE = ACCES_PRIX;
+
+        // 3. Affichage de l'application
+        $("auth-overlay").style.display = "none";
+
+        // 4. Récupération des référentiels depuis Supabase
+        await initialiserReferentielsSupabase(session.user);
+
+    } catch (err) {
+
+        console.error("Erreur gererSession :", err);
+
+        ACCES_PRIX = false;
+        window.BPU_PRIX_AUTORISE = false;
+
+        afficherVueAuth(
+            "login",
+            "Erreur de vérification des droits"
+        );
+
+        afficherErreurAuth(
+            "❌ " + (err.message || "Erreur lors du chargement Supabase.")
+        );
+    }
 }
+
 
 // Navigation entre Connexion / Inscription
 $("go-signup").onclick = e => { e.preventDefault(); afficherVueAuth("signup", "Créer un compte BPU Explorer"); };
