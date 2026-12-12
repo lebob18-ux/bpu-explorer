@@ -2,6 +2,7 @@
 <html lang="fr">
 <head>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="./admin-auth.js"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#7C2270">
@@ -77,6 +78,17 @@ mark{background:#fde68a;color:inherit;padding:0 2px;border-radius:3px}
         <label style="display:block; font-size:12px; font-weight:700; color:#686875; margin-bottom:6px;">MOT DE PASSE</label>
         <input id="login-password" type="password" placeholder="••••••••" autocomplete="current-password">
       </div>
+	  <div style="margin-bottom:18px; font-size:13px;">
+  <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+    <input
+      id="login-rester-connecte"
+      type="checkbox"
+      checked
+      style="width:16px; height:16px;"
+    >
+    Rester connecté sur cet appareil
+  </label>
+</div>
       <button id="btn-login" class="primary" style="width:100%; margin-bottom:12px;">Se connecter</button>
       <p style="text-align:center; font-size:13px; color:#686875; margin:0;">
         Pas encore de compte ? <a href="#" id="go-signup" style="color:#7c2270; font-weight:650;">Créer un compte</a>
@@ -107,7 +119,15 @@ mark{background:#fde68a;color:inherit;padding:0 2px;border-radius:3px}
     <input id="signup-password" type="password"
       placeholder="Minimum 6 caractères" autocomplete="new-password">
   </div>
-
+<div style="margin-bottom:14px;">
+  <label>CONFIRMER LE MOT DE PASSE</label>
+  <input
+    id="signup-password-confirm"
+    type="password"
+    placeholder="Confirmer le mot de passe"
+    autocomplete="new-password"
+  >
+</div>
   <button id="btn-signup" class="primary"
     style="width:100%;margin-bottom:12px;">
     Créer mon compte
@@ -123,15 +143,27 @@ mark{background:#fde68a;color:inherit;padding:0 2px;border-radius:3px}
 
 
     <!-- Écran d'attente de validation -->
-    <div id="attente-validation" style="display:none; text-align:center;">
-      <div style="font-size:42px; margin-bottom:12px;">⏳</div>
-      <h3 style="margin:0 0 8px;">Compte en attente</h3>
-      <p id="auth-message" style="color:#686875; font-size:14px; margin:0 0 18px;">
-        Ton compte est actif mais l’accès BPU doit encore être validé par un administrateur.
-      </p>
-      <button id="btn-recheck" class="secondary" style="width:100%; margin-bottom:10px;">Vérifier mon accès</button>
-      <button id="btn-logout-attente" class="plain" style="width:100%;">Se déconnecter</button>
-    </div>
+<div id="attente-validation" style="display:none; text-align:center;">
+  <div style="font-size:42px; margin-bottom:12px;">⏳</div>
+
+  <h3 style="margin:0 0 8px;">Compte en attente</h3>
+
+  <p id="auth-message" style="color:#686875; font-size:14px; margin:0 0 18px;">
+    Ton compte est actif mais l’accès BPU doit encore être validé par un administrateur.
+  </p>
+
+  <button id="btn-demander-acces" class="primary" style="width:100%; margin-bottom:10px;">
+    Demander l'accès BPU
+  </button>
+
+  <button id="btn-recheck" class="secondary" style="width:100%; margin-bottom:10px;">
+    Vérifier mon accès
+  </button>
+
+  <button id="btn-logout-attente" class="plain" style="width:100%;">
+    Se déconnecter
+  </button>
+</div>
 
     <!-- Message d'erreur / info -->
     <p id="auth-error" style="display:none; color:#c92a2a; font-size:13px; margin:14px 0 0; text-align:center;"></p>
@@ -196,7 +228,11 @@ const SB_URL = "https://owtqtwktvrkblvzzpezz.supabase.co";
 const SB_KEY = "sb_publishable_zxwuWmbs7I7oJTfVnV2v2w_qvAe8bWU";
 const TABLE_BPU = "bpu_1500";
 const TABLE_ACCES = "app_bob";
-const sbBPU = supabase.createClient(SB_URL, SB_KEY);
+
+let sbBPU = window.AdminAuth.initialiser({
+  application: "BPU_EXPLORER",
+  persistSession: document.getElementById("login-rester-connecte")?.checked ?? true
+});
 
 /* ==========================================
    GESTION DES REFERENTIELS SUPABASE
@@ -1103,101 +1139,156 @@ $("go-login").onclick = e => { e.preventDefault(); afficherVueAuth("login", "Con
 
 // Connexion Email / Mot de passe
 $("btn-login").onclick = async () => {
- const email = $("login-email").value.trim();
- const password = $("login-password").value;
- if(!email || !password){ afficherErreurAuth("⚠️ Renseigne ton email et ton mot de passe."); return; }
+  const email = $("login-email").value.trim().toLowerCase();
+  const password = $("login-password").value;
 
- $("btn-login").disabled = true;
- afficherErreurAuth("");
- const { data, error } = await sbBPU.auth.signInWithPassword({ email, password });
- $("btn-login").disabled = false;
+  if (!email || !password) {
+    afficherErreurAuth("⚠️ Renseigne ton email et ton mot de passe.");
+    return;
+  }
 
- if(error){
-  afficherErreurAuth("❌ " + error.message);
-  return;
- }
- // Créer automatiquement la ligne d'accès dans app_bob
-try {
-  await verifierDroitBPU(email);
-} catch(err) {
-  afficherErreurAuth("❌ Création des droits impossible : " + err.message);
-  return;
+  $("btn-login").disabled = true;
+  afficherErreurAuth("");
+
+  try {
+  const conserverSession = $("login-rester-connecte").checked;
+
+if (sbBPU.__adminAuthPersistSession !== conserverSession) {
+  if (!conserverSession) {
+    await sbBPU.auth.signOut();
+  }
+
+  sbBPU = AdminAuth.initialiser({
+    application: "BPU_EXPLORER",
+    persistSession: conserverSession
+  });
+
+  AdminAuth.surveillerSession(async (session) => {
+    await gererSession(session);
+  });
 }
- await gererSession(data.session);
+    const resultat = await AdminAuth.connecter(email, password);
+
+    if (!resultat || !resultat.connecte) {
+      throw new Error("Connexion impossible.");
+    }
+
+    const { data, error } = await sbBPU.auth.getSession();
+
+    if (error) throw error;
+
+    if (!data?.session) {
+      throw new Error("Aucune session utilisateur trouvée.");
+    }
+
+    await verifierDroitBPU(email);
+
+    await gererSession(data.session);
+
+  } catch (err) {
+    afficherErreurAuth("❌ " + (err.message || "Erreur de connexion."));
+  } finally {
+    $("btn-login").disabled = false;
+  }
 };
 
 
 $("btn-signup").onclick = async () => {
- const nom = $("signup-nom").value.trim();
- const prenom = $("signup-prenom").value.trim();
- const email = $("signup-email").value.trim().toLowerCase();
- const password = $("signup-password").value;
+  const nom = $("signup-nom").value.trim();
+  const prenom = $("signup-prenom").value.trim();
+  const email = $("signup-email").value.trim().toLowerCase();
+  const password = $("signup-password").value;
+  const confirmation = $("signup-password-confirm").value;
 
- if(!nom || !prenom || !email || password.length < 6){
-  afficherErreurAuth("⚠️ Renseigne ton nom, prénom, email et un mot de passe de 6 caractères minimum.");
-  return;
- }
-
- $("btn-signup").disabled = true;
- afficherErreurAuth("");
-
- const { data, error } = await sbBPU.auth.signUp({
-  email,
-  password,
-  options: {
-   data: {
-    nom: nom,
-    prenom: prenom
-   }
+  if (!nom || !prenom || !email || password.length < 6 || !confirmation) {
+    afficherErreurAuth("⚠️ Renseigne tous les champs et un mot de passe de 6 caractères minimum.");
+    return;
   }
- });
 
- $("btn-signup").disabled = false;
+  if (password !== confirmation) {
+    afficherErreurAuth("❌ Les deux mots de passe ne correspondent pas.");
+    return;
+  }
 
- if(error){
-  afficherErreurAuth("❌ " + error.message);
-  return;
- }
+  $("btn-signup").disabled = true;
+  afficherErreurAuth("");
 
- // Création de la ligne dans app_bob
- try {
-  const { error: insErr } = await sbBPU
-   .from(TABLE_ACCES)
-   .insert([{
-    email: email,
-    nom: nom,
-    prenom: prenom,
-    admin: false,
-    bpu: false,
-    prix: false
-   }]);
+  try {
+    await AdminAuth.inscrire(email, password, nom, prenom);
 
-  if(insErr && insErr.code !== "23505") throw insErr;
+    const { data, error } = await sbBPU.auth.getSession();
 
- } catch(err) {
-  afficherErreurAuth("❌ Enregistrement des informations : " + err.message);
-  return;
- }
+    if (error) throw error;
 
- if(data.session){
-  await gererSession(data.session);
- } else {
-  afficherVueAuth("login", "Vérifie ta boîte mail");
-  afficherErreurAuth("✅ Compte créé ! Confirme ton email puis connecte-toi.", true);
- }
+    const session = data?.session || null;
+
+    // Création de la ligne dans app_bob
+    const { error: insErr } = await sbBPU
+      .from(TABLE_ACCES)
+      .insert([{
+        email: email,
+        nom: nom,
+        prenom: prenom,
+        admin: false,
+        bpu: false,
+        prix: false
+      }]);
+
+    if (insErr && insErr.code !== "23505") throw insErr;
+
+    if (session) {
+      await gererSession(session);
+    } else {
+      afficherVueAuth("login", "Vérifie ta boîte mail");
+      afficherErreurAuth("✅ Compte créé ! Confirme ton email puis connecte-toi.", true);
+    }
+
+  } catch (err) {
+    afficherErreurAuth("❌ " + (err.message || "Erreur lors de l'inscription."));
+  } finally {
+    $("btn-signup").disabled = false;
+  }
 };
 
 
 // Bouton "Vérifier mon accès" sur l'écran d'attente
 $("btn-recheck").onclick = async () => {
- const { data } = await sbBPU.auth.getSession();
- if(data && data.session) await gererSession(data.session);
-};
+  const resultat = await AdminAuth.verifierAcces();
 
+  const { data } = await sbBPU.auth.getSession();
+
+  if(data?.session){
+    await gererSession(data.session);
+  } else {
+    afficherVueAuth("login", "Connecte-toi pour accéder à l'application");
+  }
+};
+$("btn-demander-acces").onclick = async () => {
+  const bouton = $("btn-demander-acces");
+
+  bouton.disabled = true;
+  bouton.textContent = "Envoi de la demande…";
+  afficherErreurAuth("");
+
+  try {
+    await AdminAuth.demanderAcces(
+      "Demande d'accès à BPU_EXPLORER"
+    );
+
+    bouton.textContent = "Demande envoyée ✓";
+    $("auth-message").textContent =
+      "Ta demande d'accès BPU a été envoyée à l'administrateur. Tu seras informé après validation.";
+
+  } catch (err) {
+    bouton.disabled = false;
+    bouton.textContent = "Demander l'accès BPU";
+    afficherErreurAuth("❌ " + (err.message || "Impossible d'envoyer la demande."));
+  }
+};
 // Déconnexion (header + écran d'attente)
 async function deconnecter(){
- await sbBPU.auth.signOut();
- await gererSession(null);
+  await AdminAuth.deconnecter();
+  await gererSession(null);
 }
 $("btn-logout").onclick = deconnecter;
 $("btn-logout-attente").onclick = deconnecter;
@@ -1223,6 +1314,9 @@ document.addEventListener("keydown",e=>{if(e.key==="Escape")closeModal()});
  const { data } = await sbBPU.auth.getSession();
  await gererSession(data ? data.session : null);
 })();
+AdminAuth.surveillerSession(async (session) => {
+  await gererSession(session);
+});
 </script>
 
 <script>
