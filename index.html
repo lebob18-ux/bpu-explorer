@@ -1163,9 +1163,9 @@ if (sbBPU.__adminAuthPersistSession !== conserverSession) {
     persistSession: conserverSession
   });
 
-  AdminAuth.surveillerSession(async (session) => {
-    await gererSession(session);
-  });
+AdminAuth.surveillerSession(async (resultat) => {
+  await gererSession(resultat.session);
+});
 }
     const resultat = await AdminAuth.connecter(email, password);
 
@@ -1314,9 +1314,7 @@ document.addEventListener("keydown",e=>{if(e.key==="Escape")closeModal()});
  const { data } = await sbBPU.auth.getSession();
  await gererSession(data ? data.session : null);
 })();
-AdminAuth.surveillerSession(async (session) => {
-  await gererSession(session);
-});
+
 </script>
 
 <script>
