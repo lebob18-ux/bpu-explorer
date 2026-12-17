@@ -147,23 +147,24 @@ function initialiser(options = {}) {
 /* ================= HISTORIQUE CONNEXIONS ================= */
 
 async function enregistrerConnexion(userId) {
-  if (!userId || !CONFIG.application) return;
 
-  const { error } = await client
+  if (!userId || !CONFIG.application) {
+    return;
+  }
+
+  const { data, error } = await client
     .from("app_historique_connexions")
     .insert({
       user_id: userId,
       application: CONFIG.application
-    });
+    })
+    .select();
 
   if (error) {
-    console.error(
-      "Erreur historique connexion :",
-      error.message
-    );
+    console.error("HISTORIQUE : ERREUR", error);
+  } else {
   }
 }
-
   /* ================= CONNEXION ================= */
 
 
@@ -182,7 +183,6 @@ async function connecter(email, motDePasse) {
   });
 
   if (error) throw error;
-
   const resultat = await verifierAcces();
 
   // Enregistrer la connexion même si l'accès à
