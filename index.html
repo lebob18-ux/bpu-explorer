@@ -1210,8 +1210,7 @@ AdminAuth.surveillerSession(async (resultat) => {
 });
 }
     const resultat = await AdminAuth.connecter(email, password);
-
-    if (!resultat || !resultat.connecte) {
+    console.log("BPU : retour AdminAuth.connecter", resultat);    if (!resultat || !resultat.connecte) {
       throw new Error("Connexion impossible.");
     }
 
