@@ -62,6 +62,35 @@ mark{background:#fde68a;color:inherit;padding:0 2px;border-radius:3px}
 </head>
 <body>
 
+<!-- ========== SABLIER DE CHARGEMENT ========== -->
+<div id="bpu-chargement" style="
+    position:fixed;
+    inset:0;
+    z-index:20000;
+    background:rgba(24,19,29,.96);
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    color:white;
+    text-align:center;
+">
+    <div style="font-size:58px; animation:bpu-sablier 1.4s ease-in-out infinite;">⌛</div>
+    <div style="font-size:15px;font-weight:650;margin-top:16px;">
+        Vérification des autorisations...
+    </div>
+</div>
+
+<style>
+@keyframes bpu-sablier {
+    0% { transform:rotate(0deg) scale(1); }
+    50% { transform:rotate(180deg) scale(1.12); }
+    100% { transform:rotate(360deg) scale(1); }
+}
+</style>
+
+<!-- ========== AUTH OVERLAY ========== -->
+
 <!-- ========== AUTH OVERLAY ========== -->
 <div id="auth-overlay" style="display:flex; position:fixed; inset:0; background:#18131dcc; z-index:100; align-items:center; justify-content:center; padding:16px;">
   <div style="background:white; border-radius:18px; max-width:420px; width:100%; padding:28px; box-shadow:0 20px 80px #0004;">
@@ -997,6 +1026,15 @@ async function chargerBPUSupabase(){
 }
 
 /* ================= SUPABASE AUTH + CONTRÔLE D'ACCÈS ================= */
+function afficherSablierBPU() {
+    const sablier = $("bpu-chargement");
+    if (sablier) sablier.style.display = "flex";
+}
+
+function masquerSablierBPU() {
+    const sablier = $("bpu-chargement");
+    if (sablier) sablier.style.display = "none";
+}
 function afficherErreurAuth(msg, isInfo = false){
  const el = $("auth-error");
  if(!msg){ el.style.display = "none"; el.textContent = ""; return; }
@@ -1052,40 +1090,42 @@ async function verifierDroitBPU(email) {
 
 async function gererSession(session) {
 
-    // Déconnexion
-    if (!session || !session.user) {
-
-        ACCES_PRIX = false;
-        window.BPU_PRIX_AUTORISE = false;
-
-        $("user-bar").style.display = "none";
-
-        DATA_OLD = [];
-        PRICES = {};
-        bpuCharge = false;
-
-        const zone = document.getElementById("zoneChoixReferentiels");
-        if (zone) zone.remove();
-
-        buildData();
-        render();
-
-        afficherVueAuth(
-            "login",
-            "Connecte-toi pour accéder à l'application"
-        );
-
-        return;
-    }
-
-    const email = session.user.email || "";
-
-    $("user-email-badge").textContent = email;
-    $("user-bar").style.display = "flex";
+    afficherSablierBPU();
 
     try {
 
-        // 1. Vérification de l'accès général à BPU Explorer
+        // Déconnexion
+        if (!session || !session.user) {
+
+            ACCES_PRIX = false;
+            window.BPU_PRIX_AUTORISE = false;
+
+            $("user-bar").style.display = "none";
+
+            DATA_OLD = [];
+            PRICES = {};
+            bpuCharge = false;
+
+            const zone = document.getElementById("zoneChoixReferentiels");
+            if (zone) zone.remove();
+
+            buildData();
+            render();
+
+            afficherVueAuth(
+                "login",
+                "Connecte-toi pour accéder à l'application"
+            );
+
+            return;
+        }
+
+        const email = session.user.email || "";
+
+        $("user-email-badge").textContent = email;
+        $("user-bar").style.display = "flex";
+
+        // Vérification des droits BPU
         const droits = await verifierDroitBPU(email);
 
         if (!droits.bpu) {
@@ -1104,14 +1144,13 @@ async function gererSession(session) {
             return;
         }
 
-        // 2. Conservation du droit actuel sur les prix
+        // Conservation du droit sur les prix
         ACCES_PRIX = droits.prix === true;
         window.BPU_PRIX_AUTORISE = ACCES_PRIX;
 
-        // 3. Affichage de l'application
+        // Chargement des référentiels
         $("auth-overlay").style.display = "none";
 
-        // 4. Récupération des référentiels depuis Supabase
         await initialiserReferentielsSupabase(session.user);
 
     } catch (err) {
@@ -1129,9 +1168,12 @@ async function gererSession(session) {
         afficherErreurAuth(
             "❌ " + (err.message || "Erreur lors du chargement Supabase.")
         );
+
+    } finally {
+
+        masquerSablierBPU();
     }
 }
-
 
 // Navigation entre Connexion / Inscription
 $("go-signup").onclick = e => { e.preventDefault(); afficherVueAuth("signup", "Créer un compte BPU Explorer"); };
@@ -1311,8 +1353,33 @@ document.addEventListener("keydown",e=>{if(e.key==="Escape")closeModal()});
 
 /* ================= DÉMARRAGE ================= */
 (async () => {
- const { data } = await sbBPU.auth.getSession();
- await gererSession(data ? data.session : null);
+
+    afficherSablierBPU();
+
+    try {
+
+        const { data, error } = await sbBPU.auth.getSession();
+
+        if (error) throw error;
+
+        await gererSession(data ? data.session : null);
+
+    } catch (err) {
+
+        console.error("Erreur démarrage BPU :", err);
+
+        masquerSablierBPU();
+
+        afficherVueAuth(
+            "login",
+            "Impossible de vérifier la session"
+        );
+
+        afficherErreurAuth(
+            "❌ " + (err.message || "Erreur de connexion à Supabase.")
+        );
+    }
+
 })();
 
 </script>
